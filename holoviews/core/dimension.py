@@ -503,6 +503,31 @@ class LabelledData(param.Parameterized):
         elif not util.label_sanitizer.allowable(self.label):
             raise ValueError(f"Supplied label {self.label!r} contains invalid characters.")
 
+    def __getstate__(self):
+        """Return picklable state for ``LabelledData`` instances.
+
+        ``param`` attaches an internal ``_param__private`` object that is
+        safe for standard pickling but can interfere with ``cloudpickle``
+        (used by Dask multiprocessing) by restoring parameter defaults and
+        dropping user-supplied dimension values. Dropping the private
+        state here lets ``param`` rebuild it during ``__setstate__`` while
+        keeping all public attributes intact.
+        """
+        state = self.__dict__.copy()
+        state.pop('_param__private', None)
+        return state
+
+    def __reduce_ex__(self, protocol):
+        """Ensure reliable pickling for multiprocessing/cloudpickle.
+
+        ``param.Parameterized`` provides its own reduction logic that can
+        drop parameter values when objects are serialized with
+        ``cloudpickle``. By reducing via ``object.__new__`` and the
+        instance ``__getstate__``/``__setstate__`` methods we preserve
+        all dimension metadata such as custom ``kdims``.
+        """
+        return (object.__new__, (self.__class__,), self.__getstate__())
+
     @property
     def id(self):
         return self._id
@@ -698,6 +723,18 @@ class LabelledData(param.Parameterized):
     def __getstate__(self):
         "Ensures pickles save options applied to this objects."
         obj_dict = self.__dict__.copy()
+        # ``param`` internal state can be safely rebuilt on load, but when
+        # present in a cloudpickle roundtrip it may override user supplied
+        # parameter values such as custom kdims.
+        obj_dict.pop('_param__private', None)
+
+        # ``param`` stores parameter values outside of ``__dict__``. Ensure
+        # they are included in the pickle so objects reconstructed in a fresh
+        # process retain any custom dimensions.
+        for k, v in util.get_param_values(self).items():
+            if k not in obj_dict:
+                obj_dict[k] = v
+
         try:
             if Store.save_option_state and (obj_dict.get('_id', None) is not None):
                 custom_key = '_custom_option_%d' % obj_dict['_id']
@@ -746,7 +783,21 @@ class LabelledData(param.Parameterized):
             self.param.warning("Could not unpickle custom style information.")
         d['_id'] = opts_id
         self.__dict__.update(d)
+        # Let param rebuild its internal state, then re-apply any parameter
+        # values from the pickle to avoid resetting to class defaults.
         super().__setstate__({})
+        for pname in self.param:
+            if pname in d:
+                p = self.param[pname]
+                try:
+                    if getattr(p, 'constant', False):
+                        # Bypass constant checks for values restored from pickle.
+                        self._param__private.values[pname] = d[pname]
+                    else:
+                        setattr(self, pname, d[pname])
+                except Exception:
+                    # Some parameters may be otherwise protected.
+                    pass
 
 
 class Dimensioned(LabelledData):
