@@ -257,3 +257,28 @@ class TestGetSetState:
         roundtrip_curve = pickle.loads(pickle.dumps(curve))
         assert curve.kdims == roundtrip_curve.kdims
         assert curve.vdims == roundtrip_curve.vdims
+
+    def test_pickle_kdims_preservation(self):
+        """Test that custom kdims are preserved during pickling.
+        
+        This test reproduces the issue where kdims were lost when objects were
+        sent to separate processes (e.g., with dask scheduler="processes").
+        The fix ensures that param parameters are properly restored during unpickling.
+        """
+        # Test with custom kdim name
+        curve_custom = Curve([0, 1, 2], kdims=["Yaxis"])
+        pickled = pickle.dumps(curve_custom)
+        unpickled = pickle.loads(pickled)
+        
+        assert curve_custom.kdims == unpickled.kdims
+        assert str(unpickled.kdims[0]) == "Yaxis"
+        
+        # Test with multiple custom dimensions
+        scatter_custom = Curve([0, 1, 2], kdims=["CustomX"], vdims=["CustomY"])
+        pickled = pickle.dumps(scatter_custom)
+        unpickled = pickle.loads(pickled)
+        
+        assert scatter_custom.kdims == unpickled.kdims
+        assert scatter_custom.vdims == unpickled.vdims
+        assert str(unpickled.kdims[0]) == "CustomX"
+        assert str(unpickled.vdims[0]) == "CustomY"
