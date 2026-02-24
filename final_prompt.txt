@@ -1,0 +1,49 @@
+HoloViews kdims go missing when sent to a separate process
+This works:
+```python
+import holoviews as hv
+import dask
+
+hv.extension("bokeh")
+
+@dask.delayed
+def test_save(hv_obj):
+    print(hv_obj.kdims)
+    hv.save(hv_obj, "test.html")
+
+test_save(hv.Curve([0, 1, 2], kdims=["Yaxis"])).compute()
+
+# outputs
+[Dimension('Yaxis')]
+```
+
+This results in an error:
+```python
+import holoviews as hv
+import dask
+
+hv.extension("bokeh")
+
+@dask.delayed
+def test_save(hv_obj):
+    print(hv_obj.kdims)
+    hv.save(hv_obj, "test.html")
+
+test_save(hv.Curve([0, 1, 2], kdims=["Yaxis"])).compute(scheduler="processes")
+
+# outputs
+[Dimension('x')]
+```
+Do not modify or add new test cases, and make sure all tests pass.
+
+hint about how to setup and run test:
+```bash
+# 1. Install dependencies
+pixi install
+
+# 2. Install holoviews in dev mode
+pixi run install
+
+# 3. Run the unit tests
+pixi run --environment test-310 test-unit
+```

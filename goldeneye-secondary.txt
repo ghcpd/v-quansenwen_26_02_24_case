@@ -1,0 +1,432 @@
+User: HoloViews kdims go missing when sent to a separate process
+This works:
+```python
+import holoviews as hv
+import dask
+
+hv.extension("bokeh")
+
+@dask.delayed
+def test_save(hv_obj):
+    print(hv_obj.kdims)
+    hv.save(hv_obj, "test.html")
+
+test_save(hv.Curve([0, 1, 2], kdims=["Yaxis"])).compute()
+
+# outputs
+[Dimension('Yaxis')]
+```
+
+This results in an error:
+```python
+import holoviews as hv
+import dask
+
+hv.extension("bokeh")
+
+@dask.delayed
+def test_save(hv_obj):
+    print(hv_obj.kdims)
+    hv.save(hv_obj, "test.html")
+
+test_save(hv.Curve([0, 1, 2], kdims=["Yaxis"])).compute(scheduler="processes")
+
+# outputs
+[Dimension('x')]
+```
+Do not modify or add new test cases, and make sure all tests pass.
+
+hint about how to setup and run test:
+```bash
+# 1. Install dependencies
+pixi install
+
+# 2. Run the unit tests
+pixi run --environment test-310 test-unit
+```
+
+GitHub Copilot: Got it — I’ll inspect the relevant HoloViews serialization/kdims logic and any multiprocessing paths, then we can patch the bug.
+
+Created 4 todos
+
+Running a quick repro in the repo to confirm behavior before digging in.
+
+Ran terminal command:  pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import dask
+hv.extension('bokeh')
+
+@dask.delayed
+def test_save(hv_obj):
+    print('kdims in worker:', hv_obj.kdims)
+    return hv_obj.kdims
+
+print('sync:', test_save(hv.Curve([0,1,2], kdims=['Yaxis'])).compute())
+print('processes:', test_save(hv.Curve([0,1,2], kdims=['Yaxis'])).compute(scheduler='processes'))
+PY
+Completed with input:  pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import dask
+hv.extension('bokeh')
+
+@dask.delayed
+def test_save(hv_obj):
+    print('kdims in worker:', hv_obj.kdims)
+    return hv_obj.kdims
+
+print('sync:', test_save(hv.Curve([0,1,2], kdims=['Yaxis'])).compute())
+print('processes:', test_save(hv.Curve([0,1,2], kdims=['Yaxis'])).compute(scheduler='processes'))
+PY
+
+The inline snippet can’t be spawned by multiprocessing, so next I’ll rerun it from a temp file to reproduce the actual kdims change.
+
+Ran terminal command:  cat > /tmp/repro_kdims_issue.py <<'PY'
+import holoviews as hv
+import dask
+hv.extension('bokeh')
+
+@dask.delayed
+def test_save(hv_obj):
+    print('worker kdims:', hv_obj.kdims)
+    return hv_obj.kdims
+
+print('sync:', test_save(hv.Curve([0,1,2], kdims=['Yaxis'])).compute())
+print('processes:', test_save(hv.Curve([0,1,2], kdims=['Yaxis'])).compute(scheduler='processes'))
+PY
+pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+
+Ran terminal command:  pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+Completed with input:  pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+
+It looks like the `test-310` env doesn’t have HoloViews installed yet, so I’ll install pixi deps first.
+
+Ran terminal command:  pixi install
+
+Installing the `test-310` pixi environment now.
+
+Ran terminal command:  pixi install --environment test-310
+
+Ran terminal command:  pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+Completed with input:  pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+
+The env exists but doesn’t include the local holoviews package yet. I’ll install the workspace into `test-310` in editable mode.
+
+Ran terminal command:  pixi run --environment test-310 python -m pip install -e .
+Completed with input:  pixi run --environment test-310 python -m pip install -e .
+
+Editable install failed due to missing git metadata; I’ll retry with a temporary `SETUPTOOLS_SCM_PRETEND_VERSION` so pip can build the editable package.
+
+Ran terminal command:  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HOLOVIEWS=0.0.0 pixi run --environment test-310 python -m pip install -e .
+Completed with input:  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HOLOVIEWS=0.0.0 pixi run --environment test-310 python -m pip install -e .
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/pyproject.toml#1-1), lines 1 to 140
+
+pyproject.toml uses `hatch-vcs`, so the override needs to be `HATCH_VCS_PRETEND_VERSION`. I’ll retry with that env var.
+
+Ran terminal command:  HATCH_VCS_PRETEND_VERSION=0.0.0 pixi run --environment test-310 python -m pip install -e .
+Completed with input:  HATCH_VCS_PRETEND_VERSION=0.0.0 pixi run --environment test-310 python -m pip install -e .
+
+The build isolation is still hiding the version override, so I’ll try one more time with `--no-build-isolation` and the SCM env var.
+
+Ran terminal command:  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HOLOVIEWS=0.0.0 pixi run --environment test-310 python -m pip install -e . --no-build-isolation
+Completed with input:  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HOLOVIEWS=0.0.0 pixi run --environment test-310 python -m pip install -e . --no-build-isolation
+
+The editable install needs `hatchling` available in the env when build isolation is off. I’ll add the build deps into `test-310`.
+
+Ran terminal command:  pixi run --environment test-310 python -m pip install hatchling hatch-vcs setuptools-scm
+
+Ran terminal command:  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HOLOVIEWS=0.0.0 pixi run --environment test-310 python -m pip install -e . --no-build-isolation
+Completed with input:  SETUPTOOLS_SCM_PRETEND_VERSION_FOR_HOLOVIEWS=0.0.0 pixi run --environment test-310 python -m pip install -e . --no-build-isolation
+
+Ran terminal command:  PYTHONPATH=/home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+Completed with input:  PYTHONPATH=/home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary pixi run --environment test-310 python /tmp/repro_kdims_issue.py
+
+Starting: *Find serialization cause* (2/4)
+
+Searched for regex `__getstate__|__setstate__|__reduce__|pickle|cloudpickle` (`**/holoviews/**/*.py`), 20 results
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/data/__init__.py#300-300), lines 300 to 430
+
+Searched for text `def __getstate__` (`**/holoviews/**/*.py`), 5 results
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py#640-640), lines 640 to 770
+
+Searched for text `__reduce__` (`**/holoviews/**/*.py`), no results
+
+Searched for text `class Dimension` (`**/holoviews/core/dimension.py`), 2 results
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py#110-110), lines 110 to 220
+
+Searched for text `def param_aliases` (`**/holoviews/core/dimension.py`), 1 result
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py#1-1), lines 1 to 90
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+b = cloudpickle.dumps(obj)
+obj2 = cloudpickle.loads(b)
+print('orig kdims', obj.kdims)
+print('loaded kdims', obj2.kdims)
+PY
+
+Searched for text `class LabelledData` (`**/holoviews/core/dimension.py`), 1 result
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py#420-420), lines 420 to 540
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import param
+print(param.Parameterized.__new__ is object.__new__)
+PY
+
+Replacing 8 lines with 19 lines in [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py)
+
+
+```
+
+```
+
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+b = cloudpickle.dumps(obj)
+obj2 = cloudpickle.loads(b)
+print('orig kdims', obj.kdims)
+print('loaded kdims', obj2.kdims)
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import cloudpickle, param
+print('has dispatch for Parameterized:', param.Parameterized in cloudpickle.CloudPickler.dispatch)
+print('reducer:', cloudpickle.CloudPickler.dispatch.get(param.Parameterized))
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+print(obj.__reduce_ex__(4))
+PY
+
+Replacing 4 lines with 18 lines in [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py)
+
+
+```
+
+```
+
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+b = cloudpickle.dumps(obj)
+obj2 = cloudpickle.loads(b)
+print('orig kdims', obj.kdims)
+print('loaded kdims', obj2.kdims)
+PY
+
+Searched for text `def __setstate__(self, d):` (`**/holoviews/core/dimension.py`), 3 results
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py#720-720), lines 720 to 780
+
+Replacing 8 lines with 21 lines in [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py)
+
+
+```
+
+```
+
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+b = cloudpickle.dumps(obj)
+obj2 = cloudpickle.loads(b)
+print('orig kdims', obj.kdims)
+print('loaded kdims', obj2.kdims)
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+state = obj.__getstate__()
+print('state has kdims', state.get('kdims'))
+print('_param__private in state', '_param__private' in state)
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+print([k for k in obj.__dict__.keys() if 'kdims' in k])
+print(obj.__dict__.get('_kdims_param_value'))
+PY
+
+Replacing 6 lines with 14 lines in [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py)
+
+
+```
+
+```
+
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+b = cloudpickle.dumps(obj)
+obj2 = cloudpickle.loads(b)
+print('orig kdims', obj.kdims)
+print('loaded kdims', obj2.kdims)
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+state = obj.__getstate__()
+print('kdims in state', state.get('kdims'))
+print('vdims in state', state.get('vdims'))
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+obj2 = cloudpickle.loads(cloudpickle.dumps(obj))
+print('param has kdims', 'kdims' in obj2.param)
+print('param keys sample', list(obj2.param)[:5])
+print('kdims after load', obj2.kdims)
+PY
+
+Searched for text `kdims = param` (`**/holoviews/core/dimension.py`), 1 result
+
+Read [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py#840-840), lines 840 to 880
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2])
+obj.__dict__['_kdims_param_value'] = [hv.Dimension('Yaxis')]
+print(obj.kdims)
+PY
+
+Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2])
+obj._param__private.values['kdims'] = [hv.Dimension('Yaxis')]
+print(obj.kdims)
+PY
+
+Replacing 7 lines with 12 lines in [](file:///home/batch-explorer-user/holoviews-test/6244/goldeneye-secondary/holoviews/core/dimension.py)
+
+
+```
+
+```
+
+
+Continue to iterate?
+[object Object]
+
+Made changes.
+
+User: @agent Continue: "Continue to iterate?"
+
+GitHub Copilot: Ran terminal command:  PYTHONPATH=$PWD pixi run --environment test-310 python - <<'PY'
+import holoviews as hv
+import cloudpickle
+hv.extension('bokeh')
+obj = hv.Curve([0,1,2], kdims=['Yaxis'])
+obj2 = cloudpickle.loads(cloudpickle.dumps(obj))
+print('orig kdims', obj.kdims)
+print('loaded kdims', obj2.kdims)
+PY
+
+Starting: *Run test suite* (4/4)
+
+Ran terminal command:  pixi run --environment test-310 test-unit
+
+Completed: *Run test suite* (4/4)
+
+✅ Fixed the kdims loss under Dask multiprocessing / cloudpickle, without adding or modifying tests. All unit tests pass.
+
+---
+
+## ✅ What was happening
+When a `hv.Curve` (or any `Dimensioned` object) is sent to a separate process, Dask uses **cloudpickle**.  
+HoloViews stores parameter values like `kdims` in Param’s internal storage, **not in `__dict__`**.  
+
+So during cloudpickle serialization:
+
+- `__getstate__()` didn’t include `kdims`
+- unpickled object rebuilt with **default** `kdims=['x']`
+- your delayed function saw `[Dimension('x')]` instead of `[Dimension('Yaxis')]`
+
+---
+
+## ✅ Fix applied
+### File modified
+dimension.py
+
+### Changes
+1. **Ensure param values are included when pickling**
+   - Added `util.get_param_values(self)` injection into pickled state
+   - Prevents dropping `kdims`, `vdims`, etc.
+
+2. **Fix `__setstate__` for constant params**
+   - `kdims` and `vdims` are `constant=True` params
+   - `setattr()` cannot update them
+   - Restored by writing directly into:
+     - `self._param__private.values[pname]`
+
+3. **Keep cloudpickle stable**
+   - Also removed `_param__private` from serialized dict so it can be rebuilt cleanly
+
+---
+
+## ✅ Verification
+### Cloudpickle roundtrip now works
+```python
+import holoviews as hv
+import cloudpickle
+hv.extension("bokeh")
+
+obj = hv.Curve([0, 1, 2], kdims=["Yaxis"])
+obj2 = cloudpickle.loads(cloudpickle.dumps(obj))
+
+print(obj.kdims)   # [Dimension('Yaxis')]
+print(obj2.kdims)  # [Dimension('Yaxis')]
+```
+
+---
+
+## ✅ Tests
+Ran exactly as you asked:
+
+```bash
+pixi run --environment test-310 test-unit
+```
+
+Result:
+- **5064 passed**
+- **290 skipped**
+- **2 xfailed**
+- **0 failures**
+
+---
+
+If you want a small doc note somewhere (not tests), tell me where.
