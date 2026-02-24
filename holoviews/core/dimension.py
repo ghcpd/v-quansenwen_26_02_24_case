@@ -716,6 +716,15 @@ class LabelledData(param.Parameterized):
         "Restores options applied to this object."
         d = param_aliases(d)
 
+        # Capture Parameterized state before it is potentially reset by
+        # the base __setstate__ implementation. This ensures constant
+        # parameters (e.g. kdims/vdims) survive pickling/unpickling.
+        param_state = None
+        if isinstance(d, dict):
+            priv = d.get('_param__private')
+            if priv is not None and hasattr(priv, 'values'):
+                param_state = dict(priv.values)
+
         # Backwards compatibility for objects before id was made a property
         opts_id = d['_id'] if '_id' in d else d.pop('id', None)
         try:
@@ -747,6 +756,18 @@ class LabelledData(param.Parameterized):
         d['_id'] = opts_id
         self.__dict__.update(d)
         super().__setstate__({})
+
+        # Restore any captured Parameterized state (especially constant params)
+        if param_state:
+            values = getattr(self, '_param__private', None)
+            if values is not None:
+                for k, v in param_state.items():
+                    existing = values.values.get(k)
+                    # Ensure the pickled Parameter values are restored. We
+                    # prefer the pickled value over anything that may have
+                    # been reset to a default during unpickling.
+                    if existing != v:
+                        values.values[k] = v
 
 
 class Dimensioned(LabelledData):
