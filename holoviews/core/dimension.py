@@ -873,6 +873,52 @@ class Dimensioned(LabelledData):
             valid_dimensions.append(dim)
         return valid_dimensions
 
+    def __setstate__(self, d):
+        """
+        Restore state during unpickling.
+
+        Parameterized stores constant parameters differently which can
+        lead to kdims/vdims reverting to their default values when the
+        object is restored.  Because ``kdims`` (and ``vdims``) are
+        marked as constant in :class:`Dimensioned` they are skipped by
+        ``param``'s own ``__setstate__`` logic.  The original values are
+        preserved in the object's pipeline, so after the superclass
+        handling we attempt to recover them from there and write them
+        back directly on the instance.  We temporarily disable the
+        constant flag in order to perform the assignment, then restore
+        it to its original value.
+        """
+        # ``super().__setstate__`` will invoke Parameterized's
+        # deserialization which populates the parameter values from the
+        # pickle.  At this point ``kdims`` may already have been
+        # replaced with the class default.
+        super().__setstate__(d)
+
+        try:
+            if hasattr(self, '_pipeline') and getattr(self._pipeline, 'operations', None):
+                op_kw = self._pipeline.operations[0].kwargs
+                for dim_type in ('kdims', 'vdims'):
+                    if dim_type in op_kw:
+                        saved = op_kw[dim_type]
+                        current = getattr(self, dim_type)
+                        if saved != current:
+                            param_obj = self.param[dim_type]
+                            was_const = getattr(param_obj, 'constant', False)
+                            if was_const:
+                                param_obj.constant = False
+                            try:
+                                # bypass normal setattr which enforces the
+                                # constant restriction
+                                object.__setattr__(self, dim_type, saved)
+                            finally:
+                                if was_const:
+                                    param_obj.constant = True
+        except Exception:
+            # If anything goes wrong we don't want unpickling to fail
+            # entirely; the dimensions may still be incorrect but the
+            # object will at least unpickle.
+            pass
+
 
     @property
     def ddims(self):
